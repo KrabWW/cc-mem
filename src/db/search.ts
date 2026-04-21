@@ -11,6 +11,8 @@ interface SearchOptions {
 
 export interface SearchResult extends Observation {
   rank: number
+  vectorSimilarity?: number
+  finalScore?: number
 }
 
 export class SearchRepo {
@@ -88,5 +90,126 @@ export class SearchRepo {
       })
       return obj as unknown as SearchResult
     })
+  }
+
+  /**
+   * Hybrid search combining FTS5, vector similarity, and utility score
+   * @param query - Search query text
+   * @param queryEmbedding - Optional query embedding for vector search
+   * @param options - Search options
+   * @returns Array of results with combined scores
+   */
+  hybridSearch(
+    query: string,
+    queryEmbedding: number[] | null,
+    options: SearchOptions = {}
+  ): SearchResult[] {
+    const { limit = 10, type, project, status, since } = options
+
+    // Step 1: Get FTS results
+    const ftsResults = this.search(query, { limit: limit * 2, type, project, status, since })
+
+    // Step 2: If no embedding provided, return FTS results only
+    if (!queryEmbedding || queryEmbedding.length === 0) {
+      return ftsResults.slice(0, limit)
+    }
+
+    // Step 3: Get vector similarities from embeddings table
+    const embeddingData = this.getEmbeddingSimilarities(queryEmbedding, project)
+
+    // Create a map for quick lookup
+    const similarityMap = new Map<string, number>()
+    for (const item of embeddingData) {
+      similarityMap.set(item.targetId, item.similarity)
+    }
+
+    // Step 4: Combine scores
+    const results: SearchResult[] = []
+    for (const fts of ftsResults) {
+      // For knowledge search, check if we have vector similarity
+      const vectorSim = similarityMap.get(fts.id) ?? 0
+
+      // Normalize utility score to 0-1 range (assuming 1-10 scale)
+      const utilityNorm = (fts.utility_score ?? 5) / 10
+
+      // Normalize FTS rank (higher is better, typically 0-10+)
+      const ftsNorm = Math.min(1, fts.rank / 10)
+
+      // Combined scoring: FTS 50%, Vector 30%, Utility 20%
+      const finalScore = ftsNorm * 0.5 + vectorSim * 0.3 + utilityNorm * 0.2
+
+      results.push({
+        ...fts,
+        vectorSimilarity: vectorSim,
+        finalScore,
+      })
+    }
+
+    // Sort by final score descending and return top N
+    return results.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0)).slice(0, limit)
+  }
+
+  /**
+   * Get embedding similarities for knowledge items
+   */
+  private getEmbeddingSimilarities(
+    queryEmbedding: number[],
+    project?: string
+  ): { targetId: string; similarity: number }[] {
+    let sql = `
+      SELECT e.target_id, e.embedding
+      FROM embeddings e
+      JOIN knowledge k ON e.target_id = k.id
+      WHERE e.target_type = 'knowledge'
+    `
+    const params: (string | number)[] = []
+
+    if (project) {
+      sql += ' AND k.project = ?'
+      params.push(project)
+    }
+
+    const result = this.db.getDb().exec(sql, params)
+    if (!result[0]) return []
+
+    const similarities: { targetId: string; similarity: number }[] = []
+
+    for (const row of result[0].values) {
+      const targetId = row[0] as string
+      const embeddingJson = row[1] as string
+      try {
+        const embedding = JSON.parse(embeddingJson) as number[]
+        const sim = this.cosineSimilarity(queryEmbedding, embedding)
+        similarities.push({ targetId, similarity: sim })
+      } catch {
+        // Skip invalid embeddings
+        continue
+      }
+    }
+
+    return similarities
+  }
+
+  /**
+   * Compute cosine similarity between two vectors
+   */
+  private cosineSimilarity(a: number[], b: number[]): number {
+    if (a.length !== b.length) return 0
+
+    let dotProduct = 0
+    let magA = 0
+    let magB = 0
+
+    for (let i = 0; i < a.length; i++) {
+      dotProduct += a[i] * b[i]
+      magA += a[i] * a[i]
+      magB += b[i] * b[i]
+    }
+
+    magA = Math.sqrt(magA)
+    magB = Math.sqrt(magB)
+
+    if (magA === 0 || magB === 0) return 0
+    return dotProduct / (magA * magB)
   }
 }

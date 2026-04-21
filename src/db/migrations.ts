@@ -92,6 +92,45 @@ const MIGRATIONS: Record<number, string[]> = {
       DELETE FROM knowledge_fts WHERE rowid = OLD.rowid;
     END`,
   ],
+  3: [
+    // Utility scoring columns
+    `ALTER TABLE observations ADD COLUMN utility_score INTEGER NOT NULL DEFAULT 5`,
+    `ALTER TABLE observations ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE observations ADD COLUMN last_accessed_at TEXT`,
+    `ALTER TABLE observations ADD COLUMN score_updated_at TEXT`,
+    `ALTER TABLE knowledge ADD COLUMN utility_score INTEGER NOT NULL DEFAULT 5`,
+    `ALTER TABLE knowledge ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE knowledge ADD COLUMN last_accessed_at TEXT`,
+    `ALTER TABLE knowledge ADD COLUMN score_updated_at TEXT`,
+    // Verification columns (knowledge only)
+    `ALTER TABLE knowledge ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'unverified'`,
+    `ALTER TABLE knowledge ADD COLUMN verification_detail TEXT`,
+    // Indexes for new columns
+    `CREATE INDEX idx_observations_utility ON observations(utility_score)`,
+    `CREATE INDEX idx_observations_access ON observations(access_count)`,
+    `CREATE INDEX idx_knowledge_utility ON knowledge(utility_score)`,
+    `CREATE INDEX idx_knowledge_verification ON knowledge(verification_status)`,
+    // Embedding storage
+    `CREATE TABLE embeddings (
+      id TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      embedding TEXT NOT NULL,
+      model TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX idx_embeddings_target ON embeddings(target_type, target_id)`,
+    // Pipeline audit log
+    `CREATE TABLE pipeline_log (
+      id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      status TEXT NOT NULL,
+      detail TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX idx_pipeline_log_obs ON pipeline_log(observation_id)`,
+  ],
 }
 
 export function runMigrations(db: SqlJsDatabase): void {

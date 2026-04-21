@@ -5,6 +5,7 @@ import { createServer } from './server.js'
 import { ZhipuProvider } from './llm/providers/zhipu.js'
 import { OpenAICompatibleProvider } from './llm/providers/openai-compatible.js'
 import type { LLMProvider } from './llm/provider.js'
+import { startDecayTimer } from './scoring/decay.js'
 import path from 'node:path'
 import os from 'node:os'
 
@@ -39,6 +40,25 @@ async function main() {
   const server = createServer({ db, llm })
   const transport = new StdioServerTransport()
   await server.connect(transport)
+
+  // Start web UI server
+  const uiPort = Number(process.env.CC_MEM_UI_PORT) || 3456
+  const { startWebServer } = await import('./web/server.js')
+  startWebServer(db, llm, uiPort)
+
+  // Start background decay timer for utility scoring
+  const stopDecayTimer = startDecayTimer(db)
+
+  // Cleanup on exit
+  process.on('exit', stopDecayTimer)
+  process.on('SIGINT', () => {
+    stopDecayTimer()
+    process.exit(0)
+  })
+  process.on('SIGTERM', () => {
+    stopDecayTimer()
+    process.exit(0)
+  })
 }
 
 main().catch((err) => {

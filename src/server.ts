@@ -11,6 +11,8 @@ import { deleteObservation, deleteObservationSchema } from './tools/delete-obser
 import { extractKnowledge, extractKnowledgeSchema } from './tools/extract-knowledge.js'
 import { queryKnowledge, queryKnowledgeSchema } from './tools/query-knowledge.js'
 import { deprecateKnowledge, deprecateKnowledgeSchema } from './tools/deprecate-knowledge.js'
+import { verifyKnowledge, verifyKnowledgeSchema } from './tools/verify-knowledge.js'
+import { rescore, rescoreSchema } from './tools/rescore.js'
 import { USAGE_GUIDE } from './prompts/usage-guide.js'
 
 interface CreateServerInput {
@@ -95,6 +97,20 @@ export function createServer({ db, llm }: CreateServerInput): McpServer {
     'Mark a knowledge entry as deprecated.',
     deprecateKnowledgeSchema.shape,
     async (input) => deprecateKnowledge(db, input)
+  )
+
+  server.tool(
+    'verify_knowledge',
+    'Verify a knowledge entry against its source observation using LLM.',
+    verifyKnowledgeSchema.shape,
+    async (input) => verifyKnowledge(db, llm, input)
+  )
+
+  server.tool(
+    'rescore',
+    'Manually trigger re-scoring of utility scores for observations and knowledge.',
+    rescoreSchema.shape,
+    async (input) => rescore(db, llm, input)
   )
 
   // Resources

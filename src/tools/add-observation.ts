@@ -70,6 +70,13 @@ export async function addObservation(
       if (result === 'duplicate') {
         return { content: [{ type: 'text' as const, text: 'Duplicate observation, skipped.' }] }
       }
+      // Score utility (non-blocking)
+      const content = `${extracted.title}\n${extracted.narrative}`
+      llm.scoreUtility(content).then((score) => {
+        obs.updateScore(id, score)
+      }).catch(() => {
+        // Silently fail — don't break the flow
+      })
       return { content: [{ type: 'text' as const, text: JSON.stringify({ id, type: extracted.type, title: extracted.title }) }] }
     } catch (e) {
       return { content: [{ type: 'text' as const, text: `LLM extraction failed: ${(e as Error).message}. Provide structured fields directly.` }] }
@@ -104,5 +111,12 @@ export async function addObservation(
   if (result === 'duplicate') {
     return { content: [{ type: 'text' as const, text: 'Duplicate observation, skipped.' }] }
   }
+  // Score utility (non-blocking)
+  const content = `${input.title}\n${input.narrative || ''}`
+  llm.scoreUtility(content).then((score) => {
+    obs.updateScore(id, score)
+  }).catch(() => {
+    // Silently fail — don't break the flow
+  })
   return { content: [{ type: 'text' as const, text: JSON.stringify({ id, type, title: input.title }) }] }
 }

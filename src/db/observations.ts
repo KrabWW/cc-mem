@@ -18,6 +18,10 @@ export interface Observation {
   reviewed_at: string | null
   created_at: string
   discovery_tokens: number
+  utility_score: number
+  access_count: number
+  last_accessed_at: string | null
+  score_updated_at: string | null
 }
 
 interface CreateObservationInput {
@@ -114,6 +118,45 @@ export class ObservationsRepo {
         new Date().toISOString(),
         id,
       ])
+    this.db.persist()
+  }
+
+  incrementAccess(id: string): void {
+    this.db.getDb().run(
+      'UPDATE observations SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?',
+      [new Date().toISOString(), id]
+    )
+    this.db.persist()
+  }
+
+  updateScore(id: string, score: number): void {
+    this.db.getDb().run(
+      'UPDATE observations SET utility_score = ?, score_updated_at = ? WHERE id = ?',
+      [score, new Date().toISOString(), id]
+    )
+    this.db.persist()
+  }
+
+  listLowScore(threshold: number, daysSinceAccess: number): Observation[] {
+    const cutoff = new Date(Date.now() - daysSinceAccess * 86_400_000).toISOString()
+    const result = this.db.getDb().exec(
+      'SELECT * FROM observations WHERE utility_score <= ? AND (last_accessed_at IS NULL OR last_accessed_at < ?) AND status != ?',
+      [threshold, cutoff, 'deprecated']
+    )
+    if (!result[0]) return []
+    return result[0].values.map((row: unknown[]) => this.mapRow(result[0].columns, row))
+  }
+
+  updateFields(id: string, fields: Partial<Pick<Observation, 'title' | 'narrative' | 'facts' | 'concepts'>>): void {
+    const sets: string[] = []
+    const params: unknown[] = []
+    if (fields.title !== undefined) { sets.push('title = ?'); params.push(fields.title) }
+    if (fields.narrative !== undefined) { sets.push('narrative = ?'); params.push(fields.narrative) }
+    if (fields.facts !== undefined) { sets.push('facts = ?'); params.push(fields.facts) }
+    if (fields.concepts !== undefined) { sets.push('concepts = ?'); params.push(fields.concepts) }
+    if (sets.length === 0) return
+    params.push(id)
+    this.db.getDb().run(`UPDATE observations SET ${sets.join(', ')} WHERE id = ?`, params as string[])
     this.db.persist()
   }
 

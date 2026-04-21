@@ -26,6 +26,12 @@ export interface Knowledge {
   status: string
   project: string
   created_at: string
+  utility_score: number
+  access_count: number
+  last_accessed_at: string | null
+  score_updated_at: string | null
+  verification_status: string
+  verification_detail: string | null
 }
 
 export interface KnowledgeExtractionInput {
@@ -45,10 +51,23 @@ export type KnowledgeExtractionResult =
   | { action: 'skip'; reason: string }
   | { action: 'duplicate'; existing_id: string }
 
+export interface VerificationResult {
+  passed: boolean
+  checks: {
+    factual_accuracy: boolean
+    no_hallucination: boolean
+    completeness: boolean
+  }
+  notes: string
+}
+
 export interface LLMProvider {
   extractObservation(
     rawContext: string
   ): Promise<ExtractedObservation | { skip: true }>
   summarizeSession(observationsText: string): Promise<SessionSummary>
   extractKnowledge(observation: KnowledgeExtractionInput, existingKnowledge: Knowledge[]): Promise<KnowledgeExtractionResult>
+  verifyKnowledge(knowledge: Knowledge, sourceObservation: { title: string; narrative: string | null; facts: string | null }): Promise<VerificationResult>
+  scoreUtility(content: string): Promise<number>
+  embed(text: string): Promise<number[]>
 }

@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cc-mem Review UI</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; height: 100vh; }
+
+    /* Sidebar */
+    #sidebar {
+      width: 220px;
+      background: #1a1a2e;
+      color: #eee;
+      padding: 20px 0;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    #sidebar h2 { padding: 0 20px 15px; font-size: 14px; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+    .project-item {
+      padding: 10px 20px;
+      cursor: pointer;
+      border-left: 3px solid transparent;
+      transition: all 0.2s;
+    }
+    .project-item:hover { background: #16213e; }
+    .project-item.active { background: #16213e; border-left-color: #e94560; }
+    .project-name { font-weight: 500; }
+    .project-counts { font-size: 12px; color: #888; margin-top: 4px; }
+
+    /* Main area */
+    #main { flex: 1; display: flex; flex-direction: column; background: #f5f5f5; overflow: hidden; }
+
+    /* Tabs */
+    #tabs {
+      display: flex;
+      background: #fff;
+      border-bottom: 1px solid #ddd;
+      flex-shrink: 0;
+    }
+    .tab {
+      padding: 15px 25px;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      font-weight: 500;
+      color: #666;
+      transition: all 0.2s;
+    }
+    .tab:hover { color: #333; }
+    .tab.active { border-bottom-color: #e94560; color: #e94560; }
+
+    /* Content area */
+    #content { flex: 1; overflow-y: auto; padding: 20px; }
+
+    /* Filter bar */
+    .filter-bar {
+      display: flex;
+      gap: 15px;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+    .filter-bar select {
+      padding: 8px 12px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      font-size: 14px;
+      background: #fff;
+    }
+    .filter-bar label { font-size: 14px; color: #555; }
+
+    /* Tables */
+    .data-table {
+      background: #fff;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .data-table table { width: 100%; border-collapse: collapse; }
+    .data-table th {
+      background: #f8f9fa;
+      padding: 12px 15px;
+      text-align: left;
+      font-weight: 600;
+      font-size: 13px;
+      color: #555;
+      border-bottom: 1px solid #eee;
+    }
+    .data-table td {
+      padding: 12px 15px;
+      border-bottom: 1px solid #eee;
+      font-size: 14px;
+    }
+    .data-table tr:hover { background: #fafafa; }
+    .data-table tr:last-child td { border-bottom: none; }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .badge.score-high { background: #d4edda; color: #155724; }
+    .badge.score-medium { background: #fff3cd; color: #856404; }
+    .badge.score-low { background: #f8d7da; color: #721c24; }
+    .badge.status-confirmed, .badge.status-active, .badge.verified { background: #d4edda; color: #155724; }
+    .badge.status-needs_review, .badge.needs_review { background: #f8d7da; color: #721c24; }
+    .badge.status-deprecated { background: #6c757d; color: #fff; }
+    .badge.status-rejected { background: #dc3545; color: #fff; }
+    .badge.unverified { background: #e2e3e5; color: #383d41; }
+
+    /* Buttons */
+    .btn {
+      padding: 6px 12px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+      margin-right: 5px;
+      transition: all 0.2s;
+    }
+    .btn-sm { padding: 4px 8px; font-size: 12px; }
+    .btn-primary { background: #e94560; color: #fff; }
+    .btn-primary:hover { background: #d63851; }
+    .btn-success { background: #28a745; color: #fff; }
+    .btn-success:hover { background: #218838; }
+    .btn-danger { background: #dc3545; color: #fff; }
+    .btn-danger:hover { background: #c82333; }
+    .btn-secondary { background: #6c757d; color: #fff; }
+    .btn-secondary:hover { background: #5a6268; }
+    .btn-warning { background: #ffc107; color: #212529; }
+    .btn-warning:hover { background: #e0a800; }
+
+    /* Edit form */
+    .edit-form { margin-bottom: 15px; background: #f8f9fa; padding: 15px; border-radius: 6px; }
+    .edit-form textarea {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      margin-bottom: 10px;
+      font-family: inherit;
+      font-size: 14px;
+      min-height: 60px;
+    }
+    .edit-form label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
+
+    /* Stats */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 20px;
+      margin-bottom: 30px;
+    }
+    .stat-card {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .stat-card h3 { font-size: 13px; color: #666; margin-bottom: 8px; }
+    .stat-card .value { font-size: 28px; font-weight: 600; color: #1a1a2e; }
+    .stat-card .subtext { font-size: 12px; color: #888; margin-top: 4px; }
+
+    .score-dist {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .score-dist h3 { margin-bottom: 15px; font-size: 16px; }
+    .score-bar {
+      display: flex;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .score-bar-label { width: 50px; font-size: 13px; }
+    .score-bar-track { flex: 1; height: 24px; background: #eee; border-radius: 4px; overflow: hidden; }
+    .score-bar-fill { height: 100%; background: #e94560; transition: width 0.3s; }
+    .score-bar-count { margin-left: 10px; font-size: 13px; color: #666; width: 40px; text-align: right; }
+
+    /* Loading */
+    .loading { text-align: center; padding: 40px; color: #888; }
+
+    /* Empty state */
+    .empty { text-align: center; padding: 60px 20px; color: #888; }
+    .empty-icon { font-size: 48px; margin-bottom: 15px; }
+
+    /* Text truncation */
+    .truncate { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .text-sm { font-size: 13px; }
+    .text-gray { color: #666; }
+
+    /* Actions cell */
+    .actions { white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <h2>项目</h2>
+    <div id="project-list"></div>
+  </div>
+
+  <div id="main">
+    <div id="tabs">
+      <div class="tab active" data-tab="observations">观测</div>
+      <div class="tab" data-tab="knowledge">知识</div>
+      <div class="tab" data-tab="stats">统计</div>
+    </div>
+
+    <div id="content"></div>
+  </div>
+
+  <script>
+    const API_BASE = '/api/v1';
+    let currentTab = 'observations';
+    let currentProject = '';
+    let currentFilter = 'all';
+    let editingId = null;
+    let editData = {};
+    let pollInterval = null;
+
+    // Tab switching
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        currentTab = tab.dataset.tab;
+        currentFilter = 'all';
+        editingId = null;
+        renderContent();
+      });
+    });
+
+    // Initial load
+    loadProjects();
+    renderContent();
+    startPolling();
+
+    function startPolling() {
+      if (pollInterval) clearInterval(pollInterval);
+      pollInterval = setInterval(() => {
+        if (currentTab === 'stats') loadStats();
+      }, 30000);
+    }
+
+    async function loadProjects() {
+      try {
+        const res = await fetch(`${API_BASE}/projects`);
+        const data = await res.json();
+        renderProjects(data.projects || []);
+      } catch (err) {
+        console.error('Failed to load projects:', err);
+      }
+    }
+
+    function renderProjects(projects) {
+      const container = document.getElementById('project-list');
+      container.innerHTML = `
+        <div class="project-item ${!currentProject ? 'active' : ''}" data-project="">
+          <div class="project-name">全部项目</div>
+        </div>
+        ${projects.map(p => `
+          <div class="project-item ${currentProject === p.project ? 'active' : ''}" data-project="${p.project}">
+            <div class="project-name">${escapeHtml(p.project || '(default)')}</div>
+            <div class="project-counts">${p.observation_count} 观测 · ${p.knowledge_count} 知识</div>
+          </div>
+        `).join('')}
+      `;
+
+      container.querySelectorAll('.project-item').forEach(item => {
+        item.addEventListener('click', () => {
+          document.querySelectorAll('.project-item').forEach(i => i.classList.remove('active'));
+          item.classList.add('active');
+          currentProject = item.dataset.project;
+          currentFilter = 'all';
+          editingId = null;
+          renderContent();
+        });
+      });
+    }
+
+    function renderContent() {
+      const content = document.getElementById('content');
+
+      if (currentTab === 'observations') {
+        content.innerHTML = `
+          <div class="filter-bar">
+            <label>状态:</label>
+            <select id="status-filter">
+              <option value="all">全部</option>
+              <option value="confirmed">已确认</option>
+              <option value="needs_review">待审核</option>
+              <option value="rejected">已拒绝</option>
+              <option value="deprecated">已弃用</option>
+            </select>
+          </div>
+          <div id="observations-data"></div>
+        `;
+        document.getElementById('status-filter').value = currentFilter;
+        document.getElementById('status-filter').addEventListener('change', (e) => {
+          currentFilter = e.target.value;
+          editingId = null;
+          loadObservations();
+        });
+        loadObservations();
+      } else if (currentTab === 'knowledge') {
+        content.innerHTML = `
+          <div class="filter-bar">
+            <label>验证状态:</label>
+            <select id="verification-filter">
+              <option value="all">全部</option>
+              <option value="unverified">未验证</option>
+              <option value="verified">已验证</option>
+              <option value="needs_review">待审核</option>
+            </select>
+          </div>
+          <div id="knowledge-data"></div>
+        `;
+        document.getElementById('verification-filter').value = currentFilter;
+        document.getElementById('verification-filter').addEventListener('change', (e) => {
+          currentFilter = e.target.value;
+          editingId = null;
+          loadKnowledge();
+        });
+        loadKnowledge();
+      } else if (currentTab === 'stats') {
+        loadStats();
+      }
+    }
+
+    async function loadObservations() {
+      const container = document.getElementById('observations-data');
+      container.innerHTML = '<div class="loading">加载中...</div>';
+
+      try {
+        const params = new URLSearchParams();
+        if (currentProject) params.append('project', currentProject);
+        if (currentFilter !== 'all') params.append('status', currentFilter);
+
+        const res = await fetch(`${API_BASE}/observations?${params}`);
+        const data = await res.json();
+
+        if (!data.observations || data.observations.length === 0) {
+          container.innerHTML = '<div class="empty"><div class="empty-icon">📭</div><div>暂无观测记录</div></div>';
+          return;
+        }
+
+        container.innerHTML = `
+          <div class="data-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>标题</th>
+                  <th>类型</th>
+                  <th>评分</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${data.observations.map(obs => renderObservationRow(obs)).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        attachObservationActions();
+      } catch (err) {
+        container.innerHTML = `<div class="empty">加载失败: ${escapeHtml(String(err))}</div>`;
+      }
+    }
+
+    function renderObservationRow(obs) {
+      const score = obs.utility_score || 0;
+      const scoreClass = score >= 8 ? 'score-high' : score >= 5 ? 'score-medium' : 'score-low';
+      const statusClass = obs.status ? `status-${obs.status}` : '';
+
+      if (editingId === obs.id) {
+        return `
+          <tr id="edit-row-${obs.id}">
+            <td colspan="5">
+              <div class="edit-form">
+                <label>标题</label>
+                <textarea id="edit-title">${escapeHtml(obs.title || '')}</textarea>
+                <label>叙述</label>
+                <textarea id="edit-narrative">${escapeHtml(obs.narrative || '')}</textarea>
+                <label>事实</label>
+                <textarea id="edit-facts">${escapeHtml(obs.facts || '')}</textarea>
+                <label>概念</label>
+                <textarea id="edit-concepts">${escapeHtml(obs.concepts || '')}</textarea>
+                <button class="btn btn-primary" onclick="saveObservation('${obs.id}')">保存</button>
+                <button class="btn btn-secondary" onclick="cancelEdit()">取消</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }
+
+      return `
+        <tr>
+          <td><div class="truncate">${escapeHtml(obs.title || '(无标题)')}</div></td>
+          <td>${escapeHtml(obs.type || '-')}</td>
+          <td><span class="badge ${scoreClass}">${score.toFixed(1)}</span></td>
+          <td><span class="badge ${statusClass}">${escapeHtml(obs.status || 'unknown')}</span></td>
+          <td class="actions">
+            <button class="btn btn-sm btn-secondary" onclick="editObservation('${obs.id}')">编辑</button>
+            <button class="btn btn-sm btn-success" onclick="reviewObservation('${obs.id}', 'confirm')">确认</button>
+            <button class="btn btn-sm btn-danger" onclick="reviewObservation('${obs.id}', 'reject')">拒绝</button>
+            <button class="btn btn-sm btn-warning" onclick="reviewObservation('${obs.id}', 'deprecate')">弃用</button>
+          </td>
+        </tr>
+      `;
+    }
+
+    function attachObservationActions() {
+      // Actions are attached via onclick attributes
+    }
+
+    async function editObservation(id) {
+      editingId = id;
+      loadObservations();
+    }
+
+    function cancelEdit() {
+      editingId = null;
+      editData = {};
+      renderContent();
+    }
+
+    async function saveObservation(id) {
+      const data = {
+        title: document.getElementById('edit-title').value,
+        narrative: document.getElementById('edit-narrative').value,
+        facts: document.getElementById('edit-facts').value,
+        concepts: document.getElementById('edit-concepts').value,
+      };
+
+      try {
+        const res = await fetch(`${API_BASE}/observations/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+        });
+
+        if (res.ok) {
+          editingId = null;
+          loadObservations();
+        } else {
+          alert('保存失败');
+        }
+      } catch (err) {
+        alert('保存失败: ' + err);
+      }
+    }
+
+    async function reviewObservation(id, action) {
+      if (!confirm(`确定要${action === 'confirm' ? '确认' : action === 'reject' ? '拒绝' : '弃用'}这条观测吗?`)) return;
+
+      try {
+        const res = await fetch(`${API_BASE}/observations/${id}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+
+        if (res.ok) {
+          loadObservations();
+          loadProjects(); // Refresh counts
+        } else {
+          alert('操作失败');
+        }
+      } catch (err) {
+        alert('操作失败: ' + err);
+      }
+    }
+
+    async function loadKnowledge() {
+      const container = document.getElementById('knowledge-data');
+      container.innerHTML = '<div class="loading">加载中...</div>';
+
+      try {
+        const params = new URLSearchParams();
+        if (currentProject) params.append('project', currentProject);
+        if (currentFilter !== 'all') params.append('verification_status', currentFilter);
+
+        const res = await fetch(`${API_BASE}/knowledge?${params}`);
+        const data = await res.json();
+
+        if (!data.knowledge || data.knowledge.length === 0) {
+          container.innerHTML = '<div class="empty"><div class="empty-icon">📚</div><div>暂无知识记录</div></div>';
+          return;
+        }
+
+        container.innerHTML = `
+          <div class="data-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>类型</th>
+                  <th>实体</th>
+                  <th>摘要</th>
+                  <th>评分</th>
+                  <th>验证</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${data.knowledge.map(k => renderKnowledgeRow(k)).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        attachKnowledgeActions();
+      } catch (err) {
+        container.innerHTML = `<div class="empty">加载失败: ${escapeHtml(String(err))}</div>`;
+      }
+    }
+
+    function renderKnowledgeRow(k) {
+      const score = k.utility_score || 0;
+      const scoreClass = score >= 8 ? 'score-high' : score >= 5 ? 'score-medium' : 'score-low';
+      const statusClass = k.status ? `status-${k.status}` : '';
+      const verifyClass = k.verification_status || 'unverified';
+
+      if (editingId === k.id) {
+        return `
+          <tr id="edit-row-${k.id}">
+            <td colspan="7">
+              <div class="edit-form">
+                <label>类型 (Kind)</label>
+                <textarea id="edit-kind">${escapeHtml(k.kind || '')}</textarea>
+                <label>实体 (Entity)</label>
+                <textarea id="edit-entity">${escapeHtml(k.entity || '')}</textarea>
+                <label>摘要</label>
+                <textarea id="edit-summary">${escapeHtml(k.summary || '')}</textarea>
+                <label>详情</label>
+                <textarea id="edit-detail">${escapeHtml(k.detail || '')}</textarea>
+                <button class="btn btn-primary" onclick="saveKnowledge('${k.id}')">保存</button>
+                <button class="btn btn-secondary" onclick="cancelEdit()">取消</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }
+
+      return `
+        <tr>
+          <td>${escapeHtml(k.kind || '-')}</td>
+          <td>${escapeHtml(k.entity || '-')}</td>
+          <td><div class="truncate">${escapeHtml(k.summary || '-')}</div></td>
+          <td><span class="badge ${scoreClass}">${score.toFixed(1)}</span></td>
+          <td><span class="badge ${verifyClass}">${escapeHtml(k.verification_status || 'unverified')}</span></td>
+          <td><span class="badge ${statusClass}">${escapeHtml(k.status || 'unknown')}</span></td>
+          <td class="actions">
+            <button class="btn btn-sm btn-secondary" onclick="editKnowledge('${k.id}')">编辑</button>
+            <button class="btn btn-sm btn-primary" onclick="verifyKnowledge('${k.id}')">验证</button>
+            <button class="btn btn-sm btn-success" onclick="reviewKnowledge('${k.id}', 'confirm')">确认</button>
+            <button class="btn btn-sm btn-warning" onclick="reviewKnowledge('${k.id}', 'deprecate')">弃用</button>
+          </td>
+        </tr>
+      `;
+    }
+
+    function attachKnowledgeActions() {
+      // Actions are attached via onclick attributes
+    }
+
+    async function editKnowledge(id) {
+      editingId = id;
+      loadKnowledge();
+    }
+
+    async function saveKnowledge(id) {
+      const data = {
+        kind: document.getElementById('edit-kind').value,
+        entity: document.getElementById('edit-entity').value,
+        summary: document.getElementById('edit-summary').value,
+        detail: document.getElementById('edit-detail').value,
+      };
+
+      try {
+        const res = await fetch(`${API_BASE}/knowledge/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+        });
+
+        if (res.ok) {
+          editingId = null;
+          loadKnowledge();
+        } else {
+          alert('保存失败');
+        }
+      } catch (err) {
+        alert('保存失败: ' + err);
+      }
+    }
+
+    async function verifyKnowledge(id) {
+      try {
+        const res = await fetch(`${API_BASE}/knowledge/${id}/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+        if (res.ok) {
+          loadKnowledge();
+        } else {
+          alert('验证失败');
+        }
+      } catch (err) {
+        alert('验证失败: ' + err);
+      }
+    }
+
+    async function reviewKnowledge(id, action) {
+      if (!confirm(`确定要${action === 'confirm' ? '确认' : '弃用'}这条知识吗?`)) return;
+
+      try {
+        const res = await fetch(`${API_BASE}/knowledge/${id}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+
+        if (res.ok) {
+          loadKnowledge();
+          loadProjects(); // Refresh counts
+        } else {
+          alert('操作失败');
+        }
+      } catch (err) {
+        alert('操作失败: ' + err);
+      }
+    }
+
+    async function loadStats() {
+      const content = document.getElementById('content');
+      content.innerHTML = '<div class="loading">加载中...</div>';
+
+      try {
+        const res = await fetch(`${API_BASE}/stats`);
+        const data = await res.json();
+
+        content.innerHTML = `
+          <div class="stats-grid">
+            <div class="stat-card">
+              <h3>总观测数</h3>
+              <div class="value">${data.total_observations || 0}</div>
+              <div class="subtext">${data.obs_pending_review || 0} 待审核</div>
+            </div>
+            <div class="stat-card">
+              <h3>总知识数</h3>
+              <div class="value">${data.total_knowledge || 0}</div>
+              <div class="subtext">${data.knowledge_unverified || 0} 未验证</div>
+            </div>
+            <div class="stat-card">
+              <h3>验证率</h3>
+              <div class="value">${(data.verification_rate || 0).toFixed(1)}%</div>
+              <div class="subtext">${data.verified_count || 0} 已验证</div>
+            </div>
+            <div class="stat-card">
+              <h3>待审核</h3>
+              <div class="value">${data.needs_review_count || 0}</div>
+              <div class="subtext">需要人工审核</div>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="score-dist">
+              <h3>观测评分分布</h3>
+              ${renderScoreBar(data.obs_score_distribution, data.total_observations)}
+            </div>
+            <div class="score-dist">
+              <h3>知识评分分布</h3>
+              ${renderScoreBar(data.knowledge_score_distribution, data.total_knowledge)}
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        content.innerHTML = `<div class="empty">加载失败: ${escapeHtml(String(err))}</div>`;
+      }
+    }
+
+    function renderScoreBar(distribution, total) {
+      const dist = distribution || { '1-4': 0, '5-7': 0, '8-10': 0 };
+      const max = Math.max(dist['1-4'] || 0, dist['5-7'] || 0, dist['8-10'] || 0, 1);
+
+      return `
+        <div class="score-bar">
+          <div class="score-bar-label">8-10</div>
+          <div class="score-bar-track">
+            <div class="score-bar-fill" style="width: ${(dist['8-10'] || 0) / max * 100}%"></div>
+          </div>
+          <div class="score-bar-count">${dist['8-10'] || 0}</div>
+        </div>
+        <div class="score-bar">
+          <div class="score-bar-label">5-7</div>
+          <div class="score-bar-track">
+            <div class="score-bar-fill" style="width: ${(dist['5-7'] || 0) / max * 100%; background: #ffc107;"></div>
+          </div>
+          <div class="score-bar-count">${dist['5-7'] || 0}</div>
+        </div>
+        <div class="score-bar">
+          <div class="score-bar-label">1-4</div>
+          <div class="score-bar-track">
+            <div class="score-bar-fill" style="width: ${(dist['1-4'] || 0) / max * 100%; background: #dc3545;"></div>
+          </div>
+          <div class="score-bar-count">${dist['1-4'] || 0}</div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+  </script>
+</body>
+</html>

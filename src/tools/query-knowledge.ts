@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Database } from '../db/database.js'
 import { KnowledgeRepo } from '../db/knowledge.js'
+import { ObservationsRepo } from '../db/observations.js'
 
 export const queryKnowledgeSchema = z.object({
   project: z.string().optional(),
@@ -27,6 +28,12 @@ export function queryKnowledge(
       status,
       limit: limit ?? 20,
     })
+    // Increment access for returned items (non-blocking)
+    for (const result of searchResults) {
+      if (result.id) {
+        knowledgeRepo.incrementAccess(result.id as string)
+      }
+    }
     return {
       content: [{ type: 'text' as const, text: JSON.stringify(searchResults) }],
     }
@@ -44,6 +51,11 @@ export function queryKnowledge(
     status,
     limit,
   })
+
+  // Increment access for returned items (non-blocking)
+  for (const result of results) {
+    knowledgeRepo.incrementAccess(result.id)
+  }
 
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(results) }],

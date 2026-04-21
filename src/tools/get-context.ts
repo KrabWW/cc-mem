@@ -22,6 +22,11 @@ export function getContext(
   const observations = obs.listByProject(project, input.limit || 20)
   const lastSession = sessions.getLatestByProject(project)
 
+  // Increment access for returned observations (non-blocking)
+  for (const observation of observations) {
+    obs.incrementAccess(observation.id)
+  }
+
   const formatted = formatContext(observations, project, 0)
   const summary = lastSession?.summary
     ? `\n\nLast session summary:\n${lastSession.summary}`

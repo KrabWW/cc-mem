@@ -81,6 +81,53 @@ export class KnowledgeRepo {
     this.db.persist()
   }
 
+  incrementAccess(id: string): void {
+    this.db.getDb().run(
+      'UPDATE knowledge SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?',
+      [new Date().toISOString(), id]
+    )
+    this.db.persist()
+  }
+
+  updateScore(id: string, score: number): void {
+    this.db.getDb().run(
+      'UPDATE knowledge SET utility_score = ?, score_updated_at = ? WHERE id = ?',
+      [score, new Date().toISOString(), id]
+    )
+    this.db.persist()
+  }
+
+  listLowScore(threshold: number, daysSinceAccess: number): Knowledge[] {
+    const cutoff = new Date(Date.now() - daysSinceAccess * 86_400_000).toISOString()
+    const result = this.db.getDb().exec(
+      'SELECT * FROM knowledge WHERE utility_score <= ? AND (last_accessed_at IS NULL OR last_accessed_at < ?) AND status != ?',
+      [threshold, cutoff, 'deprecated']
+    )
+    if (!result[0]) return []
+    return result[0].values.map((row: unknown[]) => this.mapRow(result[0].columns, row))
+  }
+
+  updateVerification(id: string, status: string, detail: string | null): void {
+    this.db.getDb().run(
+      'UPDATE knowledge SET verification_status = ?, verification_detail = ? WHERE id = ?',
+      [status, detail, id]
+    )
+    this.db.persist()
+  }
+
+  updateFields(id: string, fields: Partial<Pick<Knowledge, 'kind' | 'entity' | 'summary' | 'detail'>>): void {
+    const sets: string[] = []
+    const params: unknown[] = []
+    if (fields.kind !== undefined) { sets.push('kind = ?'); params.push(fields.kind) }
+    if (fields.entity !== undefined) { sets.push('entity = ?'); params.push(fields.entity) }
+    if (fields.summary !== undefined) { sets.push('summary = ?'); params.push(fields.summary) }
+    if (fields.detail !== undefined) { sets.push('detail = ?'); params.push(fields.detail) }
+    if (sets.length === 0) return
+    params.push(id)
+    this.db.getDb().run(`UPDATE knowledge SET ${sets.join(', ')} WHERE id = ?`, params as string[])
+    this.db.persist()
+  }
+
   delete(id: string): void {
     this.db.getDb().run('DELETE FROM knowledge WHERE id = ?', [id])
     this.db.persist()

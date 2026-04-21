@@ -5,6 +5,7 @@ import type {
   Knowledge,
   KnowledgeExtractionInput,
   KnowledgeExtractionResult,
+  VerificationResult,
 } from '../provider.js'
 
 const EXTRACTION_SYSTEM_PROMPT = `你是一个工作记忆提取器。从下面的对话内容中提取一条结构化观察记录。
@@ -61,6 +62,41 @@ const KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT = `你是一个知识提取器。根据
 {"action":"create","kind":"...","entity":"...","summary":"...","detail":"..."}
 {"action":"skip","reason":"..."}
 {"action":"duplicate","existing_id":"..."}`
+
+const VERIFICATION_SYSTEM_PROMPT = `你是一个知识验证器。验证下面的知识条目是否准确反映了其来源观察记录。
+
+检查维度：
+1. factual_accuracy: 知识是否准确反映观察记录中的事实？
+2. no_hallucination: 知识是否包含来源中没有的捏造细节？
+3. completeness: 知识是否遗漏了观察记录中的关键信息？
+
+知识条目：
+kind: {kind}
+entity: {entity}
+summary: {summary}
+detail: {detail}
+
+来源观察记录：
+标题：{obs_title}
+叙述：{obs_narrative}
+事实：{obs_facts}
+
+严格输出 JSON：
+{"passed": true/false, "checks": {"factual_accuracy": true/false, "no_hallucination": true/false, "completeness": true/false}, "notes": "验证说明"}`
+
+const SCORING_SYSTEM_PROMPT = `你是一个信息价值评估器。评估下面的内容在未来工作中的复用价值。
+
+评分标准：
+- 9-10: 核心架构决策、关键约束、必知规则
+- 7-8: 重要模式、有价值的经验教训、常用流程
+- 5-6: 一般性发现、可能有用的事实
+- 3-4: 临时状态、特定上下文的细节
+- 1-2: 一次性操作、无持久价值的信息
+
+内容：
+{content}
+
+只输出一个 1-10 的整数，不要其他文字。`
 
 export class OpenAICompatibleProvider implements LLMProvider {
   private baseURL: string
@@ -127,9 +163,72 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return parsed as KnowledgeExtractionResult
   }
 
+  async verifyKnowledge(
+    knowledge: Knowledge,
+    sourceObservation: { title: string; narrative: string | null; facts: string | null }
+  ): Promise<VerificationResult> {
+    const userContent = VERIFICATION_SYSTEM_PROMPT
+      .replace('{kind}', knowledge.kind)
+      .replace('{entity}', knowledge.entity)
+      .replace('{summary}', knowledge.summary)
+      .replace('{detail}', knowledge.detail || '')
+      .replace('{obs_title}', sourceObservation.title)
+      .replace('{obs_narrative}', sourceObservation.narrative || '')
+      .replace('{obs_facts}', sourceObservation.facts || '')
+
+    const response = await this.call(userContent, VERIFICATION_SYSTEM_PROMPT)
+    const parsed = this.parseResponse(response)
+    if (!parsed) {
+      return {
+        passed: false,
+        checks: { factual_accuracy: false, no_hallucination: false, completeness: false },
+        notes: 'Failed to parse verification response',
+      }
+    }
+    return parsed as VerificationResult
+  }
+
+  async scoreUtility(content: string): Promise<number> {
+    const userContent = SCORING_SYSTEM_PROMPT.replace('{content}', content)
+    const response = await this.call(userContent, SCORING_SYSTEM_PROMPT)
+    const score = Math.max(1, Math.min(10, Number.parseInt(response.trim(), 10) || 5))
+    return score
+  }
+
+  async embed(text: string): Promise<number[]> {
+    const embeddingModel = process.env.CC_MEM_EMBEDDING_MODEL || 'text-embedding-3-small'
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeout)
+
+    try {
+      const url = `${this.baseURL.replace(/\/$/, '')}/embeddings`
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: embeddingModel,
+          input: text,
+        }),
+        signal: controller.signal,
+      })
+
+      if (!res.ok) throw new Error(`Embedding API ${res.status}: ${res.statusText}`)
+
+      const data = (await res.json()) as {
+        data: { embedding: number[] }[]
+      }
+      return data.data[0]?.embedding ?? []
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   parseResponse(
     text: string
-  ): ExtractedObservation | SessionSummary | KnowledgeExtractionResult | { skip: true } | null {
+  ): ExtractedObservation | SessionSummary | KnowledgeExtractionResult | VerificationResult | { skip: true } | null {
     let clean = text.trim()
     if (clean.startsWith('```')) {
       clean = clean
