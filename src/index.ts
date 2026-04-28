@@ -49,14 +49,22 @@ async function main() {
   // Start background decay timer for utility scoring
   const stopDecayTimer = startDecayTimer(db)
 
+  // Working memory cleanup on start and every 10 minutes
+  const { WorkingMemoryRepo } = await import('./db/working-memory.js')
+  const wmRepo = new WorkingMemoryRepo(db)
+  wmRepo.cleanup()
+  const wmCleanupTimer = setInterval(() => wmRepo.cleanup(), 10 * 60 * 1000)
+
   // Cleanup on exit
-  process.on('exit', stopDecayTimer)
+  process.on('exit', () => { stopDecayTimer(); clearInterval(wmCleanupTimer) })
   process.on('SIGINT', () => {
     stopDecayTimer()
+    clearInterval(wmCleanupTimer)
     process.exit(0)
   })
   process.on('SIGTERM', () => {
     stopDecayTimer()
+    clearInterval(wmCleanupTimer)
     process.exit(0)
   })
 }

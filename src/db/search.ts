@@ -7,12 +7,14 @@ interface SearchOptions {
   project?: string
   status?: string
   since?: string
+  use_relative_ranking?: boolean
 }
 
 export interface SearchResult extends Observation {
   rank: number
   vectorSimilarity?: number
   finalScore?: number
+  relativeScore?: number
 }
 
 export class SearchRepo {
@@ -77,7 +79,7 @@ export class SearchRepo {
       params.push(since)
     }
 
-    sql += ' ORDER BY rank LIMIT ?'
+    sql += ' ORDER BY rank, (0.8 + (MIN(IFNULL(o.utility_score, 5), 10) / 10.0) * 0.4) DESC LIMIT ?'
     params.push(limit)
 
     const result = this.db.getDb().exec(sql, params)
@@ -104,7 +106,7 @@ export class SearchRepo {
     queryEmbedding: number[] | null,
     options: SearchOptions = {}
   ): SearchResult[] {
-    const { limit = 10, type, project, status, since } = options
+    const { limit = 10, type, project, status, since, use_relative_ranking = true } = options
 
     // Step 1: Get FTS results
     const ftsResults = this.search(query, { limit: limit * 2, type, project, status, since })
@@ -129,14 +131,17 @@ export class SearchRepo {
       // For knowledge search, check if we have vector similarity
       const vectorSim = similarityMap.get(fts.id) ?? 0
 
-      // Normalize utility score to 0-1 range (assuming 1-10 scale)
-      const utilityNorm = (fts.utility_score ?? 5) / 10
+      // Bounded importance: maps utility_score (1-10) to [0.8, 1.2]
+      const utilityNorm = 0.8 + (Math.min(fts.utility_score ?? 5, 10) / 10) * 0.4
+
+      // Feedback bonus: only positive feedback boosts search ranking
+      const feedbackBonus = Math.max(0, (fts as unknown as Record<string, unknown>).feedback_score as number ?? 0) * 0.1
 
       // Normalize FTS rank (higher is better, typically 0-10+)
       const ftsNorm = Math.min(1, fts.rank / 10)
 
-      // Combined scoring: FTS 50%, Vector 30%, Utility 20%
-      const finalScore = ftsNorm * 0.5 + vectorSim * 0.3 + utilityNorm * 0.2
+      // Combined scoring: FTS 50%, Vector 30%, Utility 20%, Feedback bonus
+      const finalScore = ftsNorm * 0.5 + vectorSim * 0.3 + utilityNorm * 0.2 + feedbackBonus
 
       results.push({
         ...fts,
@@ -145,8 +150,13 @@ export class SearchRepo {
       })
     }
 
-    // Sort by final score descending and return top N
-    return results.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0)).slice(0, limit)
+    // Sort by final score descending
+    results.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0))
+
+    // Apply group-relative normalization (GRPO-inspired) unless disabled
+    const ranked = use_relative_ranking ? this.groupRelativeNormalize(results) : results
+
+    return ranked.slice(0, limit)
   }
 
   /**
@@ -188,6 +198,79 @@ export class SearchRepo {
     }
 
     return similarities
+  }
+
+  /**
+   * Run search with multiple query strings, merge and deduplicate results.
+   * Takes the best score for each unique result across all queries.
+   */
+  multiQuerySearch(
+    queries: string[],
+    queryEmbedding: number[] | null,
+    options: SearchOptions = {}
+  ): SearchResult[] {
+    const { limit = 10 } = options
+
+    // Run search for each query
+    const allResults = new Map<string, SearchResult>()
+
+    for (const query of queries) {
+      const results = this.hybridSearch(query, queryEmbedding, { ...options, limit: limit * 2 })
+      for (const result of results) {
+        const existing = allResults.get(result.id)
+        if (!existing) {
+          allResults.set(result.id, result)
+        } else {
+          // Keep the one with the better finalScore
+          const existingScore = existing.finalScore ?? 0
+          const newScore = result.finalScore ?? 0
+          if (newScore > existingScore) {
+            allResults.set(result.id, result)
+          }
+        }
+      }
+    }
+
+    // Sort by finalScore descending and return top N
+    return Array.from(allResults.values())
+      .sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0))
+      .slice(0, limit)
+  }
+
+  /**
+   * Apply exploration/exploitation balance to search results.
+   * Higher temperature introduces more randomization from lower-scored results.
+   */
+  applyExploration(results: SearchResult[], temperature: number = 0.1): SearchResult[] {
+    if (temperature <= 0 || results.length <= 1) return results
+
+    const exploitCount = Math.ceil(results.length * (1 - temperature))
+    const exploitResults = results.slice(0, exploitCount)
+    const explorePool = results.slice(exploitCount)
+
+    const exploreCount = Math.ceil(explorePool.length * temperature)
+    const exploreResults = explorePool
+      .sort(() => Math.random() - 0.5)
+      .slice(0, exploreCount)
+
+    return [...exploitResults, ...exploreResults]
+  }
+
+  /**
+   * Normalize scores within the result group to [0, 1] range (GRPO-inspired).
+   * Makes rankings relative to the candidate set rather than using absolute scores.
+   */
+  private groupRelativeNormalize(results: SearchResult[]): SearchResult[] {
+    if (results.length <= 1) return results
+    const scores = results.map(r => r.finalScore ?? 0)
+    const min = Math.min(...scores)
+    const max = Math.max(...scores)
+    const range = max - min || 1 // avoid div by zero
+    return results.map(r => ({
+      ...r,
+      relativeScore: ((r.finalScore ?? 0) - min) / range,
+      finalScore: r.finalScore // keep absolute score
+    }))
   }
 
   /**

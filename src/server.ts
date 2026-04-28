@@ -13,6 +13,13 @@ import { queryKnowledge, queryKnowledgeSchema } from './tools/query-knowledge.js
 import { deprecateKnowledge, deprecateKnowledgeSchema } from './tools/deprecate-knowledge.js'
 import { verifyKnowledge, verifyKnowledgeSchema } from './tools/verify-knowledge.js'
 import { rescore, rescoreSchema } from './tools/rescore.js'
+import { feedbackKnowledge, feedbackKnowledgeSchema } from './tools/feedback.js'
+import { addWorkingMemory, addWorkingMemorySchema } from './tools/working-memory.js'
+import { getWorkingMemory, getWorkingMemorySchema } from './tools/working-memory.js'
+import { addKnowledgeRelation, addKnowledgeRelationSchema } from './tools/relations.js'
+import { queryRelations, queryRelationsSchema } from './tools/relations.js'
+import { consolidateMemory, consolidateMemorySchema } from './tools/consolidation.js'
+import { assessPipelineQuality, assessPipelineQualitySchema } from './tools/pipeline-quality.js'
 import { USAGE_GUIDE } from './prompts/usage-guide.js'
 
 interface CreateServerInput {
@@ -40,7 +47,7 @@ export function createServer({ db, llm }: CreateServerInput): McpServer {
     'search',
     'Search memories by keyword using full-text search.',
     searchSchema.shape,
-    async (input) => search(db, input)
+    async (input) => search(db, llm, input)
   )
 
   server.tool(
@@ -111,6 +118,55 @@ export function createServer({ db, llm }: CreateServerInput): McpServer {
     'Manually trigger re-scoring of utility scores for observations and knowledge.',
     rescoreSchema.shape,
     async (input) => rescore(db, llm, input)
+  )
+
+  server.tool(
+    'feedback_knowledge',
+    'Apply positive or negative feedback to a knowledge entry, adjusting its feedback and utility scores.',
+    feedbackKnowledgeSchema.shape,
+    async (input) => feedbackKnowledge(db, input)
+  )
+
+  server.tool(
+    'add_working_memory',
+    'Add an entry to working memory with TTL. Entries auto-expire after the specified time.',
+    addWorkingMemorySchema.shape,
+    async (input) => addWorkingMemory(db, input)
+  )
+
+  server.tool(
+    'get_working_memory',
+    'Get active working memory entries for the current session.',
+    getWorkingMemorySchema.shape,
+    async (input) => getWorkingMemory(db, input)
+  )
+
+  server.tool(
+    'add_knowledge_relation',
+    'Create a relation between two knowledge entries.',
+    addKnowledgeRelationSchema.shape,
+    async (input) => addKnowledgeRelation(db, input)
+  )
+
+  server.tool(
+    'query_relations',
+    'Query relations for a knowledge entry, with optional direction, depth, and type filtering.',
+    queryRelationsSchema.shape,
+    async (input) => queryRelations(db, input)
+  )
+
+  server.tool(
+    'consolidate_memory',
+    'Consolidate memory across tiers: promote working memory to observations, observations to knowledge, or activate knowledge into working memory.',
+    consolidateMemorySchema.shape,
+    async (input) => consolidateMemory(db, llm, input)
+  )
+
+  server.tool(
+    'assess_pipeline_quality',
+    'Assess pipeline quality by computing per-phase average quality scores from pipeline logs. Identifies weak phases below 0.7 threshold.',
+    assessPipelineQualitySchema.shape,
+    async (input) => assessPipelineQuality(db, input)
   )
 
   // Resources

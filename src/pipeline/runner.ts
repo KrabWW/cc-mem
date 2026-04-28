@@ -24,6 +24,8 @@ export interface PipelinePhase {
   status: 'success' | 'skipped' | 'error'
   detail?: string
   duration: number
+  quality_score?: number
+  quality_detail?: string
 }
 
 /**
@@ -37,15 +39,18 @@ export async function runPipeline(
   observationId: string
 ): Promise<PipelineResult> {
   const phases: PipelinePhase[] = []
-  const logPhase = (name: string, fn: () => Promise<void>) => {
+  const logPhase = (name: string, fn: () => Promise<void>, qualityFn?: () => { score: number; detail: string }) => {
     return async () => {
       const start = Date.now()
       try {
         await fn()
+        const quality = qualityFn?.()
         phases.push({
           name,
           status: 'success',
           duration: Date.now() - start,
+          quality_score: quality?.score,
+          quality_detail: quality?.detail,
         })
       } catch (e) {
         phases.push({
@@ -64,6 +69,12 @@ export async function runPipeline(
     let contextData: Awaited<ReturnType<typeof buildContext>> | null = null
     await logPhase('context_builder', async () => {
       contextData = await buildContext(db, observationId)
+    }, () => {
+      if (!contextData) return { score: 0, detail: 'no context' }
+      const obs = contextData.observation
+      const fields = ['title', 'narrative', 'facts', 'concepts'] as const
+      const filled = fields.filter(f => obs[f as keyof typeof obs]).length
+      return { score: filled / fields.length, detail: `${filled}/${fields.length} fields filled` }
     })()
 
     if (!contextData) {
@@ -79,6 +90,11 @@ export async function runPipeline(
     let existingData: Awaited<ReturnType<typeof retrieveExisting>> | null = null
     await logPhase('retriever', async () => {
       existingData = await retrieveExisting(db, contextData!.observation.project)
+    }, () => {
+      if (!existingData) return { score: 0, detail: 'no data' }
+      const total = existingData.existingKnowledge.length
+      const coverage = total > 0 ? Math.min(1.0, total / 10) : 0
+      return { score: coverage, detail: `${total} existing knowledge entries` }
     })()
 
     // Phase 3: Extract knowledge
@@ -89,6 +105,14 @@ export async function runPipeline(
         contextData!.observation,
         existingData!.existingKnowledge
       )
+    }, () => {
+      if (!extractionResult) return { score: 0, detail: 'no result from LLM' }
+      const r = (extractionResult as ExtractorResult).result
+      if (r.action === 'create') {
+        const hasStructured = r.kind && r.entity && r.summary
+        return { score: hasStructured ? 1.0 : 0.5, detail: `action=create, structured=${hasStructured}` }
+      }
+      return { score: 0.8, detail: `action=${r.action}` }
     })()
 
     if (!extractionResult) {
@@ -121,6 +145,11 @@ export async function runPipeline(
         embeddingEngine,
         `${kind} ${entity} ${summary} ${detail || ''}`
       )
+    }, () => {
+      if (!embeddingData?.embedding) return { score: 0, detail: 'no embedding generated' }
+      const dim = embeddingData.embedding.length
+      const expectedDim = 384
+      return { score: dim >= expectedDim ? 1.0 : dim / expectedDim, detail: `dim=${dim}, expected=${expectedDim}` }
     })()
 
     // Phase 5: Deduplication
@@ -135,6 +164,11 @@ export async function runPipeline(
         summary,
         detail
       )
+    }, () => {
+      if (!dedupeResult) return { score: 0, detail: 'no result' }
+      if (dedupeResult.isDuplicate) return { score: 0.5, detail: 'exact duplicate found' }
+      if (dedupeResult.isNearDuplicate) return { score: 0.7, detail: 'near duplicate found' }
+      return { score: 1.0, detail: 'unique knowledge' }
     })()
 
     // Handle exact duplicate
@@ -149,6 +183,7 @@ export async function runPipeline(
 
     // Handle near-duplicate - decide whether to merge
     if (dedupeResult!.isNearDuplicate) {
+      let mergeAction = 'skip'
       await logPhase('merger', async () => {
         const mergeResult = await decideMerge(llm, db, {
           kind,
@@ -158,6 +193,7 @@ export async function runPipeline(
           existingId: dedupeResult!.nearDuplicateId!,
         })
 
+        mergeAction = mergeResult.action
         if (mergeResult.action === 'merge' && mergeResult.mergedKnowledge) {
           // Update existing knowledge with merged content
           updateKnowledge(db, embeddingStore, dedupeResult!.nearDuplicateId!, {
@@ -166,16 +202,11 @@ export async function runPipeline(
             summary: mergeResult.mergedKnowledge.summary,
             detail: mergeResult.mergedKnowledge.detail,
           })
-          // Create a log entry
-          logPipelinePhase(
-            db,
-            observationId,
-            'merger',
-            'success',
-            `Merged into ${dedupeResult!.nearDuplicateId}: ${mergeResult.reason}`
-          )
         }
-      })()
+      }, () => ({
+        score: mergeAction === 'merge' ? 0.9 : 0.6,
+        detail: `merge decision: ${mergeAction}`,
+      }))()
 
       return {
         success: true,
@@ -198,7 +229,10 @@ export async function runPipeline(
         embedding: embeddingData?.embedding,
         embeddingModel: embeddingData?.model,
       })
-    })()
+    }, () => ({
+      score: persistResult ? 1.0 : 0,
+      detail: persistResult ? `persisted as ${persistResult.knowledgeId}` : 'persist failed',
+    }))()
 
     return {
       success: true,
@@ -216,7 +250,7 @@ export async function runPipeline(
   } finally {
     // Log all phases to pipeline_log
     for (const phase of phases) {
-      logPipelinePhase(db, observationId, phase.name, phase.status, phase.detail)
+      logPipelinePhase(db, observationId, phase.name, phase.status, phase.detail, phase.quality_score, phase.quality_detail)
     }
   }
 }
@@ -229,13 +263,15 @@ function logPipelinePhase(
   observationId: string,
   phase: string,
   status: string,
-  detail?: string
+  detail?: string,
+  qualityScore?: number,
+  qualityDetail?: string
 ): void {
   try {
     const logId = uuidv7()
     db.getDb().run(
-      'INSERT INTO pipeline_log (id, observation_id, phase, status, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [logId, observationId, phase, status, detail ?? null, new Date().toISOString()]
+      'INSERT INTO pipeline_log (id, observation_id, phase, status, detail, quality_score, quality_detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [logId, observationId, phase, status, detail ?? null, qualityScore ?? null, qualityDetail ?? null, new Date().toISOString()]
     )
     db.persist()
   } catch {

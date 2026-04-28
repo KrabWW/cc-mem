@@ -6,10 +6,41 @@ import type { LLMProvider } from '../llm/provider.js'
 import { detectProject } from '../utils/project.js'
 import { v7 as uuidv7 } from 'uuid'
 
-const VALID_TYPES = ['bugfix', 'feature', 'refactor', 'change', 'discovery', 'decision']
+// Semantic note type taxonomy — ordered by retrieval priority
+const VALID_TYPES = [
+  // High-priority types
+  'blocker',      // Problems encountered (highest priority)
+  'action',       // Planned next steps
+  'conclusion',   // Important findings and decisions
+  // Standard types
+  'task_state',   // Project progress and status
+  'reference',    // Pointers to external resources
+  // Legacy / general types
+  'insight',      // Noteworthy learnings
+  'decision',     // Deliberate choices made
+  'pattern',      // Recurring patterns observed
+  'error',        // Errors or failures
+  'bugfix',       // Bug fixes applied
+  'feature',      // New features added
+  'refactor',     // Code refactoring
+  'change',       // General changes
+  'discovery',    // Things discovered during work
+] as const
+
+export const OBSERVATION_TYPE_DESCRIPTIONS: Record<string, string> = {
+  blocker: 'Problems encountered that block progress',
+  action: 'Planned next steps or TODOs',
+  conclusion: 'Important findings, results, or decisions',
+  task_state: 'Project progress, status updates, milestones',
+  reference: 'Pointers to external resources, URLs, docs',
+  insight: 'Noteworthy learnings or realizations',
+  decision: 'Deliberate choices made with rationale',
+  pattern: 'Recurring patterns observed in code or process',
+  error: 'Errors or failures encountered',
+}
 
 export const addObservationSchema = z.object({
-  type: z.string().optional(),
+  type: z.enum(VALID_TYPES).optional().describe('Semantic note type — e.g. blocker, action, conclusion, task_state, reference'),
   title: z.string().optional(),
   narrative: z.string().optional(),
   facts: z.array(z.string()).optional(),

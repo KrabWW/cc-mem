@@ -32,6 +32,9 @@ export interface Knowledge {
   score_updated_at: string | null
   verification_status: string
   verification_detail: string | null
+  feedback_score: number
+  positive_feedback_count: number
+  negative_feedback_count: number
 }
 
 export interface KnowledgeExtractionInput {

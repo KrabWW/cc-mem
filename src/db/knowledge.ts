@@ -1,5 +1,6 @@
 import type { Database } from './database.js'
 import type { Knowledge } from '../llm/provider.js'
+import { calculateCompactness, type KnowledgeQualitySignals } from '../scoring/scorer.js'
 
 interface CreateKnowledgeInput {
   id: string
@@ -27,9 +28,10 @@ export class KnowledgeRepo {
   }
 
   create(input: CreateKnowledgeInput): void {
+    const compactness = calculateCompactness(input.summary, input.detail)
     this.db.getDb().run(
-      `INSERT INTO knowledge (id, kind, entity, summary, detail, source_observation_id, status, project, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      `INSERT INTO knowledge (id, kind, entity, summary, detail, source_observation_id, status, project, created_at, quality_compactness)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
       [
         input.id,
         input.kind,
@@ -39,6 +41,7 @@ export class KnowledgeRepo {
         input.source_observation_id ?? null,
         input.project,
         input.created_at,
+        compactness,
       ]
     )
     this.db.persist()
@@ -115,6 +118,14 @@ export class KnowledgeRepo {
     this.db.persist()
   }
 
+  updateQualitySignals(id: string, signals: KnowledgeQualitySignals): void {
+    this.db.getDb().run(
+      `UPDATE knowledge SET quality_relevance = ?, quality_durability = ?, quality_compactness = ?, quality_uniqueness = ? WHERE id = ?`,
+      [signals.relevanceScore, signals.durabilityScore, signals.compactnessScore, signals.uniquenessScore, id]
+    )
+    this.db.persist()
+  }
+
   updateFields(id: string, fields: Partial<Pick<Knowledge, 'kind' | 'entity' | 'summary' | 'detail'>>): void {
     const sets: string[] = []
     const params: unknown[] = []
@@ -125,6 +136,39 @@ export class KnowledgeRepo {
     if (sets.length === 0) return
     params.push(id)
     this.db.getDb().run(`UPDATE knowledge SET ${sets.join(', ')} WHERE id = ?`, params as string[])
+    this.db.persist()
+  }
+
+  applyFeedback(id: string, signal: 'positive' | 'negative'): void {
+    const knowledge = this.getById(id)
+    if (!knowledge) return
+
+    const currentFeedback = knowledge.feedback_score ?? 0
+    const currentPositive = knowledge.positive_feedback_count ?? 0
+    const currentNegative = knowledge.negative_feedback_count ?? 0
+    const currentUtility = knowledge.utility_score ?? 5
+
+    let newFeedback: number
+    let newPositive: number
+    let newNegative: number
+    let newUtility: number
+
+    if (signal === 'positive') {
+      newFeedback = Math.min(5.0, currentFeedback + 0.5)
+      newPositive = currentPositive + 1
+      newNegative = currentNegative
+      newUtility = Math.min(10, currentUtility + Math.min(1.0, 0.1 * newPositive))
+    } else {
+      newFeedback = Math.max(-5.0, currentFeedback - 0.3)
+      newPositive = currentPositive
+      newNegative = currentNegative + 1
+      newUtility = Math.max(1, currentUtility - 0.2)
+    }
+
+    this.db.getDb().run(
+      `UPDATE knowledge SET feedback_score = ?, positive_feedback_count = ?, negative_feedback_count = ?, utility_score = ?, score_updated_at = ? WHERE id = ?`,
+      [newFeedback, newPositive, newNegative, Math.round(newUtility), new Date().toISOString(), id]
+    )
     this.db.persist()
   }
 

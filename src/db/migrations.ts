@@ -131,6 +131,49 @@ const MIGRATIONS: Record<number, string[]> = {
     )`,
     `CREATE INDEX idx_pipeline_log_obs ON pipeline_log(observation_id)`,
   ],
+  4: [
+    // Quality signal columns for multi-signal composed scoring
+    `ALTER TABLE knowledge ADD COLUMN quality_relevance REAL NOT NULL DEFAULT 0.5`,
+    `ALTER TABLE knowledge ADD COLUMN quality_durability REAL NOT NULL DEFAULT 0.5`,
+    `ALTER TABLE knowledge ADD COLUMN quality_compactness REAL NOT NULL DEFAULT 0.5`,
+    `ALTER TABLE knowledge ADD COLUMN quality_uniqueness REAL NOT NULL DEFAULT 1.0`,
+  ],
+  5: [
+    // Feedback reward loop columns
+    `ALTER TABLE knowledge ADD COLUMN feedback_score REAL NOT NULL DEFAULT 0.0`,
+    `ALTER TABLE knowledge ADD COLUMN positive_feedback_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE knowledge ADD COLUMN negative_feedback_count INTEGER NOT NULL DEFAULT 0`,
+  ],
+  6: [
+    `CREATE TABLE IF NOT EXISTS working_memory (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      importance REAL DEFAULT 0.5,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_working_memory_session ON working_memory(session_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_working_memory_expires ON working_memory(expires_at)`,
+  ],
+  7: [
+    `CREATE TABLE IF NOT EXISTS knowledge_relations (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL REFERENCES knowledge(id),
+      target_id TEXT NOT NULL REFERENCES knowledge(id),
+      relation_type TEXT NOT NULL,
+      strength REAL DEFAULT 1.0,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_kr_source ON knowledge_relations(source_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_kr_target ON knowledge_relations(target_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_kr_type ON knowledge_relations(relation_type)`,
+  ],
+  8: [
+    // Pipeline quality tracking columns
+    `ALTER TABLE pipeline_log ADD COLUMN quality_score REAL`,
+    `ALTER TABLE pipeline_log ADD COLUMN quality_detail TEXT`,
+  ],
 }
 
 export function runMigrations(db: SqlJsDatabase): void {

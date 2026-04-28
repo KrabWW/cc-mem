@@ -1,12 +1,14 @@
 import type { Database } from '../db/database.js'
 import { ObservationsRepo } from '../db/observations.js'
 import { KnowledgeRepo } from '../db/knowledge.js'
-import { calculateDecayedScore, shouldDeprecate } from './scorer.js'
+import { calculateDecayedScore, shouldDeprecate, calculateStrategicDecay, shouldDeprecateStrategic } from './scorer.js'
+import type { ForgettingStrategy } from './scorer.js'
 
 const RESCORE_INTERVAL_HOURS = Number.parseInt(process.env.CC_MEM_RESCORE_INTERVAL_HOURS || '24', 10)
 const DEPRECATE_THRESHOLD = 3
 const DEPRECATE_MAX_DAYS = 90
 const HALF_LIFE_DAYS = 14
+const FORGETTING_STRATEGY = (process.env.CC_MEM_FORGETTING_STRATEGY || 'hybrid') as ForgettingStrategy
 
 interface DecayState {
   intervalId: NodeJS.Timeout | null
@@ -42,11 +44,17 @@ async function processProject(db: Database, project: string): Promise<{ updated:
   const observations = obs.listByProject(project, 1000)
   for (const item of observations) {
     const days = daysSince(item.last_accessed_at, item.created_at)
-    const newScore = calculateDecayedScore(item.utility_score, item.access_count, days, HALF_LIFE_DAYS)
+    const itemType = (item as unknown as Record<string, unknown>).type as string | undefined
+    const newScore = itemType
+      ? calculateStrategicDecay(item.utility_score, item.access_count, days, itemType, FORGETTING_STRATEGY)
+      : calculateDecayedScore(item.utility_score, item.access_count, days, HALF_LIFE_DAYS)
     obs.updateScore(item.id, newScore)
     updated++
 
-    if (shouldDeprecate(newScore, days, DEPRECATE_THRESHOLD, DEPRECATE_MAX_DAYS)) {
+    const shouldDrop = itemType
+      ? shouldDeprecateStrategic(newScore, days, itemType, FORGETTING_STRATEGY)
+      : shouldDeprecate(newScore, days, DEPRECATE_THRESHOLD, DEPRECATE_MAX_DAYS)
+    if (shouldDrop) {
       obs.updateStatus(item.id, 'deprecated')
       deprecated++
     }
@@ -56,11 +64,17 @@ async function processProject(db: Database, project: string): Promise<{ updated:
   const knowledgeItems = knowledge.listByProject(project, { status: 'active', limit: 1000 })
   for (const item of knowledgeItems) {
     const days = daysSince(item.last_accessed_at, item.created_at)
-    const newScore = calculateDecayedScore(item.utility_score, item.access_count, days, HALF_LIFE_DAYS)
+    const itemType = (item as unknown as Record<string, unknown>).type as string | undefined
+    const newScore = itemType
+      ? calculateStrategicDecay(item.utility_score, item.access_count, days, itemType, FORGETTING_STRATEGY)
+      : calculateDecayedScore(item.utility_score, item.access_count, days, HALF_LIFE_DAYS)
     knowledge.updateScore(item.id, newScore)
     updated++
 
-    if (shouldDeprecate(newScore, days, DEPRECATE_THRESHOLD, DEPRECATE_MAX_DAYS)) {
+    const shouldDrop = itemType
+      ? shouldDeprecateStrategic(newScore, days, itemType, FORGETTING_STRATEGY)
+      : shouldDeprecate(newScore, days, DEPRECATE_THRESHOLD, DEPRECATE_MAX_DAYS)
+    if (shouldDrop) {
       knowledge.updateStatus(item.id, 'deprecated')
       deprecated++
     }
